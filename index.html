@@ -127,6 +127,10 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 #gas{position:absolute;bottom:84px;left:50%;margin-left:-70px;width:140px;padding:16px 0;font-size:18px;letter-spacing:.06em;color:#fff;background:var(--green);border:2px solid var(--gold);touch-action:none;-webkit-user-select:none;user-select:none}
 /* phone held sideways: both buttons move to the right edge, clear of the car */
 @media (max-height:480px){#brake,#gas{left:auto;right:14px;margin-left:0;width:120px;padding:13px 0;font-size:16px}#gas{bottom:76px}}
+#gmeter{position:absolute;left:10px;bottom:14px;width:165px;height:110px;pointer-events:none}
+@media (max-width:560px){#gmeter{width:96px;height:64px;left:6px;bottom:28px}}
+@media (min-width:1400px){#gmeter{width:240px;height:160px;left:18px;bottom:20px}}
+@media (min-width:2400px){#gmeter{zoom:1.6}}
 #over .lb p{margin-left:auto;margin-right:auto}
 /* bigger score boxes and buttons on large screens */
 @media (min-width:1400px){.stat{padding:9px 18px;min-width:92px}.stat b{font-size:33px}.stat span{font-size:15px}#restart,#sndbtn,#musbtn{font-size:21px;padding:12px 21px}#brake,#gas{width:200px;margin-left:-100px;padding:14px 0;font-size:24px}#gas{bottom:88px}.pop{font-size:42px}}
@@ -136,7 +140,7 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 <body>
 <div id="app">
   <div class="hud">
-    <div class="stat"><b id="time">40</b><span>seconds</span></div>
+    <div class="stat"><b id="time">45</b><span>seconds</span></div>
     <div class="stat"><b id="score">0</b><span>score</span></div>
     <div class="stat"><b id="combo">0/8</b><span id="lvl">level 1 badges</span></div>
     <div class="sp"></div>
@@ -144,6 +148,7 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
     <button id="restart">Restart</button>
   </div>
   <div id="pops"></div>
+  <canvas id="gmeter" width="300" height="200" aria-hidden="true"></canvas>
   <button id="gas" aria-label="Speed up">SPEED UP</button>
   <button id="brake" aria-label="Brake">BRAKE</button>
   <div class="overlay" id="start">
@@ -312,7 +317,7 @@ pipe([V3(-.42,.58,-1.2),V3(.42,.58,-1.2)],.02,C_CYAN);
 /* seat and steering wheel */
 (function(){const s=new THREE.Shape();s.moveTo(-.26,0);s.lineTo(.26,0);s.lineTo(.3,.45);s.quadraticCurveTo(.28,.7,.17,.84);s.quadraticCurveTo(0,.96,-.17,.84);s.quadraticCurveTo(-.28,.7,-.3,.45);s.closePath();
   const m=addM(new THREE.ExtrudeGeometry(s,{depth:.06,bevelEnabled:true,bevelSize:.035,bevelThickness:.035,bevelSegments:3,curveSegments:8}),C_SEAT,0,.33,-.22);m.rotation.x=-.5;box(.5,.1,.5,C_SEAT,0,.3,.02);
-  const w=addM(new THREE.TorusGeometry(.14,.02,8,20),C_SEAT,0,.86,.4);w.rotation.x=-.35;})();
+})();
 /* engine bay: block, cam covers, tank, air filter, exhaust */
 box(.5,.36,.46,C_METAL,0,.5,-1.2);box(.42,.1,.16,C_DARK,0,.72,-1.12);box(.42,.1,.16,C_TANK,0,.72,-1.32);box(.3,.24,.34,C_METAL,.02,.44,-1.62);
 (function(){const g=new THREE.SphereGeometry(.2,14,10);g.scale(1,1.15,.8);addM(g,C_TANK,-.17,.93,-1.42);
@@ -335,7 +340,7 @@ const wheels=[];
 function mergeGroup(grp){
   const by=new Map();
   grp.children.slice().forEach(m=>{
-    if(!m.isMesh||m.material.isMeshBasicMaterial||m.material.map)return;
+    if(!m.isMesh||m.userData.move||m.material.isMeshBasicMaterial||m.material.map)return;
     m.updateMatrix();const g=(m.geometry.index?m.geometry.toNonIndexed():m.geometry.clone()).applyMatrix4(m.matrix);
     if(!by.has(m.material))by.set(m.material,[]);by.get(m.material).push(g);grp.remove(m);
   });
@@ -355,8 +360,60 @@ HUBS.forEach((p,i)=>[-1,1].forEach(s=>{
   for(let k=0;k<5;k++)[-1,1].forEach(e=>{const sp=new THREE.BoxGeometry(.03,R*.58,R*.085);sp.translate(0,R*.38,0);sp.rotateX(e*.1);sp.translate(0,0,e*R*.045);sp.rotateX(k*Math.PI*2/5);addM(sp,C_RIM,X-s*.012,0,0,t);});
   mergeGroup(t);
   box(.07,R*.42,R*.24,C_RED,s*W*.16,R*.1,-R*.42,g);
-  body.add(g);wheels.push({g:g,t:t,front:!i});
+  car.add(g);wheels.push({g:g,t:t,front:!i,R:R,left:s>0,x:s*p[0],z:p[2]}); /* wheels stay on the road while the body rolls on its springs */
 }));
+/* The driver: race suit, belts, gloves, helmet with an open visor. Sits in the seat, holds the wheel and looks into the corner. */
+const C_SUIT=CMt(0xc4201c,.7,0),C_SUIT2=CMt(0xf2ede0,.7,0),C_GLOVE=CMt(0x18181b,.75,0),C_HELM=CMt(0xf4f1e8,.22,.1),C_HELMR=CMt(0xd9261c,.25,.1),C_SKIN=CMt(0xb87a52,.75,0),C_BELT=CMt(0xf2b01e,.6,0);
+const ball=(r,sx,sy,sz,mat,x,y,z,to)=>{const g=new THREE.SphereGeometry(r,20,14);g.scale(sx,sy,sz);return addM(g,mat,x,y,z,to);};
+(function(){
+  /* torso leaning back in the seat, hips to collar */
+  const T=[[.4,.02,.23,.15],[.55,-.06,.235,.15],[.72,-.15,.24,.155],[.9,-.23,.275,.16],[1.02,-.29,.3,.145],[1.1,-.32,.22,.11],[1.15,-.34,.1,.09]];
+  skin(T.map(t=>{const r=[];for(let k=0;k<=20;k++){const a=-k/20*Math.PI*2;r.push([Math.cos(a)*t[2],t[0]+Math.sin(a)*t[3]*.35,t[1]+Math.sin(a)*t[3]]);}return r;}),C_SUIT);
+  C_SUIT.side=THREE.DoubleSide;
+  [-1,1].forEach(q=>{ball(.105,1.1,.85,1,C_SUIT,q*.275,1.035,-.285);
+    pipe([V3(q*.1,1.13,-.24),V3(q*.12,.98,-.1),V3(q*.09,.78,.0),V3(q*.03,.6,.08)],.024,C_BELT,12);   /* shoulder belts */
+    pipe([V3(q*.22,.5,.02),V3(q*.03,.58,.09)],.024,C_BELT);
+    pipe([V3(q*.13,.45,.05),V3(q*.17,.68,.42),V3(q*.15,.6,.75)],.09,C_SUIT,12);});                      /* thighs and knees, feet are in the nose */
+  box(.09,.07,.03,C_METAL,0,.59,.1);
+  const n=addM(new THREE.CylinderGeometry(.075,.09,.16,14),C_GLOVE,0,1.2,-.35);n.rotation.x=-.15;
+})();
+const head=new THREE.Group();head.position.set(0,1.235,-.35);head.scale.setScalar(.88);body.add(head);
+(function(){
+  const R=.225,at=.2;
+  /* shell with an opening for the eyes: sphere pieces around the port. Forward is +z */
+  const F=Math.PI*.5,W=1.02,part=(p0,pl,t0,tl,mat,k)=>{const g=new THREE.SphereGeometry(R*(k||1),28,12,p0,pl,t0,tl);g.scale(.94,1.06,1.08);return addM(g,mat,0,at,0,head);};
+  C_HELM.side=C_HELMR.side=THREE.DoubleSide;
+  part(0,Math.PI*2,0,1.12,C_HELM);part(F+W,Math.PI*2-W*2,1.12,.62,C_HELM);part(0,Math.PI*2,1.74,.72,C_HELM);
+  part(0,Math.PI*2,.5,.2,C_HELMR,1.012);part(F+W+.05,Math.PI*2-W*2-.1,1.3,.26,C_HELMR,1.012);part(F-.45,.9,1.98,.3,C_HELMR,1.012);
+  ball(R*.86,.94,1,1,C_SKIN,0,at,0,head);
+  [-1,1].forEach(q=>{ball(.03,1.15,.75,.5,C_HELM,q*.072,at+.032,.19,head);ball(.0155,1,1,.6,C_GLOVE,q*.07,at+.031,.206,head);
+    const b=box(.07,.013,.02,C_GLOVE,q*.075,at+.071,.193,head);b.rotation.z=q*.16;});
+  ball(.026,.8,1,1,C_SKIN,0,at-.012,.205,head);
+  /* visor, pushed up on the forehead */
+  const v=new THREE.SphereGeometry(R*1.05,24,6,F-W,W*2,.72,.4);v.scale(.94,1.06,1.08);addM(v,C_GLOVE,0,at,0,head);
+  [-1,1].forEach(q=>{const p=new THREE.Mesh(new THREE.CircleGeometry(.075,24),new THREE.MeshBasicMaterial({map:plateTex,transparent:true,alphaTest:.4,color:new THREE.Color(.7,.7,.7)}));p.position.set(q*.222,at-.02,-.04);p.rotation.y=q*Math.PI/2;head.add(p);});
+  mergeGroup(head);
+})();
+/* steering wheel and arms move with the steering */
+const swheel=new THREE.Group();swheel.position.set(0,.9,.36);swheel.rotation.order='XYZ';body.add(swheel);
+(function(){addM(new THREE.TorusGeometry(.15,.02,8,24),C_GLOVE,0,0,0,swheel);box(.28,.045,.02,C_DARK,0,0,0,swheel);box(.09,.08,.03,C_DARK,0,0,0,swheel);box(.03,.03,.012,C_HELMR,-.05,.03,-.016,swheel);box(.03,.012,.012,C_BELT,.05,.03,-.016,swheel);mergeGroup(swheel);})();
+const armG=new THREE.CylinderGeometry(.052,.07,1,12),foreG=new THREE.CylinderGeometry(.04,.054,1,12);
+const arms=[-1,1].map(q=>({q:q,u:addM(armG,C_SUIT,0,0,0),f:addM(foreG,C_SUIT,0,0,0),e:ball(.058,1,1,1,C_SUIT,0,0,0),g:ball(.055,.95,1.1,.95,C_SUIT2,0,0,0),c:addM(new THREE.CylinderGeometry(.049,.052,.06,12),C_GLOVE,0,0,0)}));
+arms.forEach(A=>[A.u,A.f,A.e,A.g,A.c].forEach(m=>{m.userData.move=true;}));
+const vA=V3(),vB=V3(),vC=V3(),vD=V3(),UP=V3(0,1,0);
+const limb=(m,a,b)=>{vD.subVectors(b,a);const l=vD.length();m.position.addVectors(a,b).multiplyScalar(.5);m.scale.y=l;m.quaternion.setFromUnitVectors(UP,vD.divideScalar(l));};
+function poseDriver(turn,look,lean,nod){
+  swheel.rotation.set(-.42,0,-turn);swheel.updateMatrix();
+  arms.forEach(A=>{
+    vA.set(A.q*.3+lean*.25,1.03,-.27);vC.set(A.q*.15,.0,-.02).applyMatrix4(swheel.matrix);          /* shoulder, hand */
+    vD.subVectors(vC,vA);const d=Math.min(.86,vD.length()),k=Math.sqrt(Math.max(.0,.44*.44-d*d/4));       /* elbow out and down */
+    vB.set(A.q*.75,-.66,0);vB.addScaledVector(vD,-vB.dot(vD)/vD.lengthSq()).normalize().multiplyScalar(k);vB.addScaledVector(vD,.5).add(vA);
+    limb(A.u,vB,vA);limb(A.f,vC,vB);A.e.position.copy(vB);A.g.position.copy(vC);
+    A.c.position.lerpVectors(vC,vB,.16);A.c.quaternion.copy(A.f.quaternion);
+  });
+  head.rotation.set(nod,look,-lean,'YXZ');head.position.x=lean*.3;
+}
+poseDriver(0,0,0,0);
 mergeGroup(body);
 /* lights: headlights in the nose, tail lights that brighten when braking */
 const headM=new THREE.MeshBasicMaterial({color:new THREE.Color(4,4,3.7)}),tailM=new THREE.MeshBasicMaterial({color:new THREE.Color(2,.08,.05)});
@@ -756,15 +813,111 @@ function updateLight(){
   
 }
 
+/* ---------- Vehicle dynamics ----------
+   Numbers from "Race Car Vehicle Dynamics & Design Applied to Formula Student" (E. J. Goodman, Aston University, 2009):
+   260 kg with driver, 55:45 front:rear weight, 1.65 m wheelbase, 1.2 m track, centre of gravity 0.3 m high (chapter 26), 52 kW,
+   grip factor 1.7 at 1.17 kN that falls 0.25 for every extra kN (load sensitivity, 7.4 and 26.1), grip that builds up to about
+   7 degrees of slip angle (Avon tyre data, appendix C), 26.64 kN/m wheel rate, 1 degree of roll per g (26.6).
+   Not in the thesis, chosen here: yaw inertia, 55% front roll stiffness, 30% geometric load transfer, damping ratio 0.7,
+   and the help that lets a player catch a slide. */
+const CAR={S:1.82,m:260,G:9.81,L:1.65,a:.7425,b:.9075,cg:.3,tr:1.2,Iz:175,P:52000,k:26640,aP:.122,rollF:.55,geo:.3,zeta:.7};
+const dyn={vy:0,r:0,ax:0,ay:0,roll:0,rollV:0,pitch:0,pitchV:0,heave:0,heaveV:0,delta:0,aF:0,aR:0,load:[700,700,570,570],slip:0,dist:0};
+function dynReset(){['vy','r','ax','ay','roll','rollV','pitch','pitchV','heave','heaveV','delta','aF','aR','slip'].forEach(k=>{dyn[k]=0;});}
+const gripF=F=>Math.max(0,F)*(1.7-.25*(F/1000-1.17));                       /* most force a tyre can give at load F */
+const slipC=x=>Math.sin(1.4*Math.atan(2.08*x));                              /* force against slip: peaks at x = 1, then slides */
+/* one step. st: steering -1..1 (left is +), target: speed wanted, brake, boost. Speeds in the game are 1.82 units per metre, the scale of the car */
+function dynStep(dt,st,target,brake,boost){
+  const C=CAR,D=dyn,n=Math.max(1,Math.ceil(dt*240)),q=dt/n;
+  for(let i=0;i<n;i++){
+    const vx=Math.max(.5,v/C.S),vs=Math.max(3,vx);
+    /* weight transfer: part goes straight through the suspension arms, the rest arrives as the body rolls and pitches */
+    const ayL=C.geo*D.ay+(1-C.geo)*D.roll/.01745*C.G,axL=C.geo*D.ax+(1-C.geo)*D.pitch/.0104*C.G;
+    const W=C.m*C.G,lo=C.m*axL*C.cg/C.L/2,la=C.m*ayL*C.cg/C.tr,f0=W*C.b/C.L/2-lo,r0=W*C.a/C.L/2+lo;
+    const F=D.load;F[0]=Math.max(0,f0+la*C.rollF);F[1]=Math.max(0,f0-la*C.rollF);F[2]=Math.max(0,r0+la*(1-C.rollF));F[3]=Math.max(0,r0-la*(1-C.rollF));
+    const gF=gripF(F[0])+gripF(F[1]),gR=gripF(F[2])+gripF(F[3]);
+    /* steering: the angle the corner needs plus the slip angle of the front tyres; a little counter-steer when the rear slides */
+    let de=st*Math.min(.5,C.L*1.5*C.G/(vs*vs)+C.aP*.62);if(Math.abs(D.aR)>C.aP*.9)de-=(D.aR-Math.sign(D.aR)*C.aP*.9)*.9;
+    D.delta+=(de-D.delta)*Math.min(1,q*30);
+    D.aF=D.delta-Math.atan2(D.vy+C.a*D.r,vs);D.aR=-Math.atan2(D.vy-C.b*D.r,vs);
+    /* engine drives the rear tyres, brakes work on all four. Cornering uses up grip first (friction ellipse) */
+    const dv=(target-v)/C.S;let ax=Math.max(-(brake?1.5:.6)*C.G,Math.min((boost?1:.7)*C.G,dv*6));
+    const sF=slipC(D.aF/C.aP),sR=slipC(D.aR/C.aP);
+    if(ax>0)ax=Math.min(ax,C.P/(C.m*vs),gR*Math.sqrt(Math.max(.12,1-sR*sR))/C.m);
+    else ax=Math.max(ax,-(gF+gR)*Math.sqrt(Math.max(.2,1-Math.max(sF*sF,sR*sR)))/C.m);
+    const xF=ax<0?-ax*C.m*.6:0,xR=ax>0?ax*C.m:-ax*C.m*.4;
+    const yF=sF*Math.sqrt(Math.max(.2,1-Math.pow(xF/(gF+1),2)))*gF,yR=sR*Math.sqrt(Math.max(.2,1-Math.pow(xR/(gR+1),2)))*gR;
+    const ay=(yF*Math.cos(D.delta)+yR)/C.m,fade=Math.min(1,vx/3);
+    ax-=yF*Math.sin(D.delta)/C.m*.6;                                          /* drag from the slip angle */
+    D.vy+=(ay-vx*D.r)*q;D.r+=(C.a*yF*Math.cos(D.delta)-C.b*yR)/C.Iz*q;
+    {const ex=Math.abs(D.aR)-C.aP;if(ex>0)D.r-=Math.sign(D.aR)*Math.min(ex,.3)*60*q;}                 /* stability help, so a slide can always be caught */
+    D.vy*=1-(1-fade)*Math.min(1,q*20);D.r+=(vx*Math.tan(D.delta)/C.L-D.r)*(1-fade)*Math.min(1,q*20);
+    v=Math.max(0,v+ax*C.S*q);D.ax+=(ax-D.ax)*Math.min(1,q*40);D.ay+=(ay*fade-D.ay)*Math.min(1,q*40);
+    h+=D.r*q;
+    const fw=v*q,sd=D.vy*C.S*q;pos.x+=Math.sin(h)*fw+Math.cos(h)*sd;pos.z+=Math.cos(h)*fw-Math.sin(h)*sd;D.dist+=fw;
+    dynBody(q);
+  }
+  D.slip=Math.max(Math.abs(D.aF),Math.abs(D.aR))/C.aP;
+}
+/* the body on its springs and dampers: roll, pitch and small bumps */
+function dynBody(q){
+  const C=CAR,D=dyn,w=Math.sqrt(C.k/60),c=2*C.zeta*w,g=C.G,bump=(Math.sin(D.dist*1.7)+Math.sin(D.dist*4.1+1)*.6)*.0035*Math.min(1,v/12);
+  D.rollV+=((D.ay/g*.01745-D.roll)*w*w-D.rollV*c)*q;D.roll+=D.rollV*q;
+  D.pitchV+=((D.ax/g*.0104-D.pitch)*w*w-D.pitchV*c)*q;D.pitch+=D.pitchV*q;
+  D.heaveV+=((bump-D.heave)*w*w-D.heaveV*c*.5)*q;D.heave+=D.heaveV*q;
+}
+/* Tyre smoke and rubber marks where a tyre slides */
+const NSM=mobile?50:110,smP=new Float32Array(NSM*3).fill(-999),smA=new Float32Array(NSM*2),smV=new Float32Array(NSM*4);let smI=0,smT=0;
+const smG=new THREE.BufferGeometry();smG.setAttribute('position',new THREE.BufferAttribute(smP,3));smG.setAttribute('sa',new THREE.BufferAttribute(smA,2));
+const smM=new THREE.ShaderMaterial({transparent:true,depthWrite:false,uniforms:{ph:{value:900}},
+  vertexShader:'attribute vec2 sa;varying float a;uniform float ph;void main(){a=sa.y;vec4 q=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*q;gl_PointSize=min(ph*.5,sa.x*ph/max(1.,-q.z));}',
+  fragmentShader:'varying float a;void main(){float d=length(gl_PointCoord-.5)*2.;gl_FragColor=vec4(vec3(.36,.38,.43),a*pow(max(0.,1.-d),1.5));}'});
+const smoke=new THREE.Points(smG,smM);smoke.frustumCulled=false;smoke.renderOrder=11;scene.add(smoke);
+const NMK=mobile?160:420,mkP=new Float32Array(NMK*12),mkC=new Float32Array(NMK*16),mkL=[null,null,null,null];let mkI=0;
+const mkG=new THREE.BufferGeometry();mkG.setAttribute('position',new THREE.BufferAttribute(mkP,3));mkG.setAttribute('color',new THREE.BufferAttribute(mkC,4));
+(function(){const I=[];for(let i=0;i<NMK;i++){const a=i*4;I.push(a,a+1,a+2,a+1,a+3,a+2);}mkG.setIndex(I);})();
+const marks=new THREE.Mesh(mkG,new THREE.MeshBasicMaterial({vertexColors:true,transparent:true,depthWrite:false,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2}));marks.frustumCulled=false;marks.renderOrder=1;scene.add(marks);
+function tyreFx(dt){
+  const sn=Math.sin(h),cs=Math.cos(h),D=dyn;let moved=false;smT-=dt;smM.uniforms.ph.value=renderer.domElement.height*.9;const puff=smT<=0;if(puff)smT=.03;
+  for(let i=0;i<4;i++){
+    const w=wheels[i],sl=Math.abs(w.front?D.aF:D.aR)/CAR.aP,hard=state==='play'?Math.max(Math.min(1,(sl-.85)*1.6),D.ax<-11?.6:0):0,on=hard>.05&&D.load[i]>250&&v>6;
+    const x=pos.x+cs*w.x+sn*w.z,z=pos.z-sn*w.x+cs*w.z,W=w.front?.2:.23;
+    if(on){
+      const L=mkL[i],e=[x-cs*W,z+sn*W,x+cs*W,z-sn*W,hard*.75];
+      if(L&&Math.hypot(L[0]-e[0],L[1]-e[1])<3){if(Math.hypot(L[0]-e[0],L[1]-e[1])>.35){
+        const k=mkI*12,c=mkI*16;mkI=(mkI+1)%NMK;mkP.set([L[0],.03,L[1],L[2],.03,L[3],e[0],.03,e[1],e[2],.03,e[3]],k);for(let j=0;j<4;j++)mkC.set([.004,.004,.005,j<2?L[4]:e[4]],c+j*4);mkL[i]=e;moved=true;}}
+      else mkL[i]=e;
+      if(puff&&hard>.25){const k=smI;smI=(smI+1)%NSM;smP.set([x+(Math.random()-.5)*.3,.25,z+(Math.random()-.5)*.3],k*3);smV.set([sn*v*.18+(Math.random()-.5),.7+Math.random()*.7,cs*v*.18+(Math.random()-.5),hard],k*4);smA[k*2]=.7;smA[k*2+1]=.26*hard;}
+    }else mkL[i]=null;
+  }
+  for(let k=0;k<NSM;k++){if(smA[k*2+1]<=0)continue;smP[k*3]+=smV[k*4]*dt;smP[k*3+1]+=smV[k*4+1]*dt;smP[k*3+2]+=smV[k*4+2]*dt;smA[k*2]+=2.4*dt;smA[k*2+1]-=.24*dt;if(smA[k*2+1]<=0){smA[k*2+1]=0;smP[k*3+1]=-999;}}
+  smG.attributes.position.needsUpdate=smG.attributes.sa.needsUpdate=true;if(moved){mkG.attributes.position.needsUpdate=mkG.attributes.color.needsUpdate=true;}
+}
+/* Dynamics display: the G-circle and the load on each tyre */
+const gm=$('gmeter'),gx=gm.getContext('2d'),gTrail=[];let gmT=0;
+function drawG(dt){
+  gmT-=dt;if(gmT>0)return;gmT=.05;const D=dyn,W=300,g=gx;g.clearRect(0,0,W,200);
+  g.fillStyle='rgba(16,14,24,.62)';g.beginPath();g.moveTo(16,0);g.arcTo(W,0,W,200,16);g.arcTo(W,200,0,200,16);g.arcTo(0,200,0,0,16);g.arcTo(0,0,W,0,16);g.fill();
+  const cx=92,cy=94,R=74,mx=1.7;g.strokeStyle='rgba(255,244,214,.35)';g.lineWidth=2;[1,.5/1.7*1].forEach(k=>{g.beginPath();g.arc(cx,cy,R*k,0,7);g.stroke();});g.beginPath();g.moveTo(cx-R,cy);g.lineTo(cx+R,cy);g.moveTo(cx,cy-R);g.lineTo(cx,cy+R);g.stroke();
+  /* like the feeling in the seat: a left turn pushes the dot right, braking pushes it forward */
+  const lim=q=>{const l=Math.hypot(q[0],q[1])/mx;return l>1?[q[0]/l,q[1]/l]:q;},p=lim([D.ay/CAR.G,D.ax/CAR.G]);gTrail.push(p);if(gTrail.length>16)gTrail.shift();
+  gTrail.forEach((q,i)=>{g.fillStyle='rgba(242,176,30,'+(i/16*.5)+')';g.beginPath();g.arc(cx+q[0]/mx*R,cy+q[1]/mx*R,5,0,7);g.fill();});
+  g.fillStyle='#ff4a3c';g.beginPath();g.arc(cx+p[0]/mx*R,cy+p[1]/mx*R,9,0,7);g.fill();
+  g.fillStyle='#fff4d6';g.font='800 22px Arial,sans-serif';g.textAlign='center';g.fillText((Math.hypot(D.ay,D.ax)/CAR.G).toFixed(1)+' g',cx,193);
+  /* tyres seen from above: height of the fill is the load, colour is how much of the grip is used */
+  [[262,18,0],[200,18,1],[262,100,2],[200,100,3]].forEach(t=>{const F=D.load[t[2]],u=Math.min(1.25,Math.abs(t[2]<2?D.aF:D.aR)/CAR.aP),H=66,f=Math.min(1,F/1300)*H;
+    g.fillStyle='rgba(255,244,214,.16)';g.fillRect(t[0],t[1],24,H);g.fillStyle=u>1?'#ff4a3c':u>.7?'#f2b01e':'#35d08a';g.fillRect(t[0],t[1]+H-f,24,f);});
+  g.fillStyle='#fff4d6';g.font='800 18px Arial,sans-serif';g.fillText('TYRES',243,192);
+}
+
 /* Game state */
 const pos=new THREE.Vector3();
 const LEVELS=[
-  {goal:8,time:40,cruise:16,boost:27,cones:30,gate:3.6,coins:6},
-  {goal:11,time:40,cruise:19,boost:30,cones:34,gate:3.1,coins:8},
-  {goal:14,time:40,cruise:22,boost:33,cones:38,gate:2.7,coins:10},
-  {goal:17,time:42,cruise:24,boost:35,cones:42,gate:2.5,coins:12},
-  {goal:20,time:44,cruise:26,boost:38,cones:46,gate:2.3,coins:14},
-  {goal:23,time:46,cruise:28,boost:40,cones:48,gate:2.1,coins:16}
+  {goal:8,time:45,cruise:16,boost:27,cones:30,gate:3.6,coins:6},
+  {goal:11,time:45,cruise:19,boost:30,cones:34,gate:3.1,coins:8},
+  {goal:14,time:45,cruise:22,boost:33,cones:38,gate:2.7,coins:10},
+  {goal:17,time:48,cruise:24,boost:35,cones:42,gate:2.5,coins:12},
+  {goal:20,time:50,cruise:26,boost:38,cones:46,gate:2.3,coins:14},
+  {goal:23,time:53,cruise:28,boost:40,cones:48,gate:2.1,coins:16}
 ];
 const SHARE_URL='https://claude.ai/artifact/6rBu35hgkqoZpSMWf9r1vD';
 let LV=LEVELS[0],level=1,got=0,win=false,h=0,hc=0,v=0,steer=0,shake=0,grace=0,timeLeft=40,score=0,combo=0,state='ready',best=0;
@@ -850,7 +1003,7 @@ function placeTrack(ti,near){
   }
 }
 function reset(){
-  pos.set(0,0,0);h=0;hc=0;v=0;steer=0;shake=0;grace=0;ptrs.clear();
+  pos.set(0,0,0);h=0;hc=0;v=0;steer=0;dynReset();shake=0;grace=0;ptrs.clear();
   for(let i=0;i<NT;i++)placeToken(i);
   for(let ti=0;ti<3;ti++)placeTrack(ti,true);
   hud(true);
@@ -1285,7 +1438,7 @@ function makeCarSound(ac){
       low.frequency.setTargetAtTime(520+rpm*.16+load*4300,t,.04);eng.gain.setTargetAtTime(.34+load*.42+rpm/11000*.1,t,.04);
       intake.frequency.setTargetAtTime(500+rpm*.13,t,.05);intakeG.gain.setTargetAtTime(load*load*.16,t,.05);
       wind.frequency.setTargetAtTime(350+s.v*26,t,.1);windG.gain.setTargetAtTime(Math.min(.3,s.v*s.v*.00016),t,.1);roadG.gain.setTargetAtTime(Math.min(.5,s.v*.012),t,.1);
-      const sk=Math.max(0,Math.abs(s.steer)*s.v/26-.55)*.8+(s.brake&&s.v>11?Math.min(.5,(s.v-9)*.05):0);
+      const sk=(s.slip===undefined?Math.max(0,Math.abs(s.steer)*s.v/26-.55)*.8:Math.max(0,Math.min(1.4,s.slip)-.8)*1.1*Math.min(1,s.v/14))+(s.brake&&s.v>11?Math.min(.5,(s.v-9)*.05):0);
       skid.frequency.setTargetAtTime(820+s.v*9,t,.05);skid2.frequency.setTargetAtTime(1380+s.v*11,t,.05);skidG.gain.setTargetAtTime(Math.min(.8,sk),t,.05);
       return {rpm:rpm,gear:gear+1,load:load};
     }
@@ -1300,7 +1453,7 @@ function wakeSound(){
 }
 function stepSound(dt){
   if(!snd||ac.state!=='running')return;const t=ac.currentTime;snd.on(soundOn&&state==='play',t);
-  if(dt>0)snd.step(t,dt,{v:state==='play'?v:0,steer:steer,brake:!!(keys.d||brakeHeld),boost:v>LV.cruise+.8||!!keys.u||!!gasHeld});
+  if(dt>0)snd.step(t,dt,{v:state==='play'?v:0,steer:steer,slip:state==='play'?dyn.slip:0,brake:!!(keys.d||brakeHeld),boost:v>LV.cruise+.8||!!keys.u||!!gasHeld});
 }
 function showSound(){$('sndbtn').textContent='Sound: '+(soundOn?'on':'off');$('sndbtn').setAttribute('aria-pressed',String(soundOn));}
 function flipSound(){soundOn=!soundOn;showSound();try{localStorage.setItem('zone106sound',soundOn?'1':'0');}catch(e){}if(soundOn)wakeSound();}
@@ -1375,10 +1528,8 @@ function frame(now){
     ptrs.forEach(x=>{if(x<w/2)tl=1;else tr=1;});
     if(tl&&tr){boost=1;}else{L=L||tl;R=R||tr;}
     const target=brake?7:boost?LV.boost:LV.cruise;
-    {const dv=target-v,a=(dv>0?(boost?11:7.5):18)*Math.min(1,.3+Math.abs(dv)/6);v+=Math.sign(dv)*Math.min(Math.abs(dv),a*dt);}
     steer+=((L?1:0)-(R?1:0)-steer)*Math.min(1,dt*9);
-    h+=steer*2.0*Math.sqrt(16/Math.max(v,8))*dt;
-    pos.x+=Math.sin(h)*v*dt;pos.z+=Math.cos(h)*v*dt;
+    dynStep(dt,steer,target,!!brake,!!boost);
     {const r=Math.hypot(pos.x,pos.z);if(r>86){const q=86/r;pos.x*=q;pos.z*=q;const toC=Math.atan2(-pos.x,-pos.z),da=Math.atan2(Math.sin(toC-h),Math.cos(toC-h));h+=da*Math.min(1,dt*2.5);v*=Math.exp(-dt*1.2);shake=Math.max(shake,.08);}}
     timeLeft-=dt;runTime+=dt;grace-=dt;const hx=pos.x+Math.sin(h)*.8,hz=pos.z+Math.cos(h)*.8;
 
@@ -1433,8 +1584,13 @@ function frame(now){
 
   /* car visuals */
   car.position.copy(pos);car.rotation.y=h;
-  body.rotation.z=-steer*.05*(v/16);
-  for(let i=0;i<4;i++){const w=wheels[i];w.t.rotation.x+=v*dt/.42;if(w.front)w.g.rotation.y=steer*.4;}
+  if(state!=='play'&&dt>0){dyn.ax*=.9;dyn.ay*=.9;dyn.aF*=.9;dyn.aR*=.9;dyn.delta*=.9;for(let i=0;i<4;i++)dynBody(dt/4);}
+  /* the body leans out of the corner, dives under braking and squats under power (drawn 2.4 times larger so it can be seen) */
+  body.rotation.set(-dyn.pitch*2.4,0,dyn.roll*2.4);body.position.y=dyn.heave*2.4;
+  for(let i=0;i<4;i++){const w=wheels[i];w.t.rotation.x+=v*dt/w.R;
+    if(w.front){const de=dyn.delta,k=Math.abs(de)<.001?0:CAR.L/Math.tan(de);w.g.rotation.y=k?Math.atan(CAR.L/(k-(w.left?1:-1)*CAR.tr/2)):0;}}  /* Ackermann: the inner wheel turns more */
+  {const g=dyn.ay/CAR.G;poseDriver(dyn.delta*3.2,Math.max(-.55,Math.min(.55,steer*.45)),-g*.09,-dyn.ax/CAR.G*.1);}
+  if(dt>0){tyreFx(dt);drawG(dt);}
 
   /* chase camera, light and ground follow the car */
   const fx=Math.sin(h),fz=Math.cos(h);
